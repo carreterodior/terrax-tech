@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:terrax/audio/mic_bands.dart';
 import 'package:terrax/ble/detection.dart';
@@ -179,6 +180,30 @@ void main() {
     test('is a lighting family with the rock-light hint', () {
       expect(rule.isLighting, isTrue);
       expect(rule.productHint('CL-77'), 'Rock lights');
+    });
+  });
+  group('write type', () {
+    const both = CharacteristicProperties(write: true, writeWithoutResponse: true);
+    const onlyW = CharacteristicProperties(write: true);
+    const onlyWn = CharacteristicProperties(writeWithoutResponse: true);
+
+    test('automatic is unchanged: reply whenever offered (rock lights)', () {
+      expect(CarLightsDriver.sendsWithoutResponse(both, -1), isFalse);
+      expect(CarLightsDriver.sendsWithoutResponse(onlyW, -1), isFalse);
+      expect(CarLightsDriver.sendsWithoutResponse(onlyWn, -1), isTrue);
+    });
+
+    test('"like the CAR-LIGHTS app" sends without reply when offered', () {
+      expect(CarLightsDriver.sendsWithoutResponse(both, 0), isTrue);
+      expect(CarLightsDriver.sendsWithoutResponse(onlyWn, 0), isTrue);
+      // not offered: falls back to what the characteristic supports
+      expect(CarLightsDriver.sendsWithoutResponse(onlyW, 0), isFalse);
+    });
+
+    test('"wait for a reply" falls back when the box cannot reply', () {
+      expect(CarLightsDriver.sendsWithoutResponse(both, 1), isFalse);
+      expect(CarLightsDriver.sendsWithoutResponse(onlyW, 1), isFalse);
+      expect(CarLightsDriver.sendsWithoutResponse(onlyWn, 1), isTrue);
     });
   });
 }

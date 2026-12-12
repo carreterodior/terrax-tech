@@ -176,6 +176,10 @@ class CarLightsDriver extends DeviceDriver with DriverStateMixin {
   // customer's override (index into it; -1 = automatic = vendor rule).
   List<BluetoothCharacteristic> _writeCandidates = const [];
   int _channel = -1;
+  // How commands are sent (per device): -1 automatic (unchanged since 1.0 —
+  // what the rock lights run on), 0 without waiting for a reply (what the
+  // Android CAR-LIGHTS app ends up doing), 1 waiting for a reply.
+  int _sendMethod = -1;
   String _writeTarget = 'Not connected';
 
   BandSource? _bandSource;
@@ -308,6 +312,20 @@ class CarLightsDriver extends DeviceDriver with DriverStateMixin {
               ],
               onChanged: setChannel,
             ),
+          if (_offersBothSendMethods)
+            DriverOptionSetting<int>(
+              'Still not responding? Try another way of sending',
+              description: 'Leave this on Automatic if your lights already '
+                  'work. If they do not, pick "Like the CAR-LIGHTS app", then '
+                  'test the lights. You can change it back at any time.',
+              value: _sendMethod,
+              options: const [
+                (value: -1, label: 'Automatic (recommended)'),
+                (value: 0, label: 'Like the CAR-LIGHTS app (no reply)'),
+                (value: 1, label: 'Wait for a reply'),
+              ],
+              onChanged: setSendMethod,
+            ),
           DriverButtonSetting(
             'Wake up the lights',
             description: 'Sends the start-up signal again. Try this if the '
@@ -356,6 +374,7 @@ class CarLightsDriver extends DeviceDriver with DriverStateMixin {
     _writeCandidates = writeCandidates(services);
     _channel = _prefs.getInt(_key('channel')) ?? -1;
     if (_channel >= _writeCandidates.length) _channel = -1;
+    _sendMethod = (_prefs.getInt(_key('send')) ?? -1).clamp(-1, 1);
     final write = _channel >= 0
         ? _writeCandidates[_channel]
         : pickWriteCharacteristic(services);
@@ -370,7 +389,11 @@ class CarLightsDriver extends DeviceDriver with DriverStateMixin {
     final notify = pickNotifyCharacteristic(services);
     if (notify != null) {
       try {
-        final stream = await _ble.subscribe(notify);
+        // The vendor never really switches notifications on (Android's
+        // setCharacteristicNotification is local only) and ignores them
+        // anyway, so a box that does not answer this must not hold the
+        // connection up: give it a few seconds, then carry on without.
+        final stream = await _ble.subscribe(notify).timeout(notifyTimeout);
         _notifySub = stream.listen((_) {}); // vendor ignores it too
       } catch (_) {
         // Notifications are optional on this family.
@@ -388,8 +411,46 @@ class CarLightsDriver extends DeviceDriver with DriverStateMixin {
     _write = write;
     _writeTarget = '${write.serviceUuid.str.toUpperCase()} / '
         '${write.uuid.str.toUpperCase()} '
-        '(${write.properties.write ? 'write' : 'write-no-response'})'
-        '${_channel >= 0 ? ' · picked by hand: ${_channel + 1}' : ''}';
+        '(${sendsWithoutResponse(write.properties, _sendMethod) ? 'write-no-response' : 'write'})'
+        '${_channel >= 0 ? ' · picked by hand: ${_channel + 1}' : ''}'
+        '${_sendMethod >= 0 ? ' · sending picked by hand' : ''}';
+  }
+
+  /// How long [connect] waits for the box to accept notifications.
+  static const Duration notifyTimeout = Duration(seconds: 3);
+
+  bool get _offersBothSendMethods {
+    final w = _write;
+    return w != null && w.properties.write && w.properties.writeWithoutResponse;
+  }
+
+  /// Field report 2026-12-12: wheel lights still not controllable. The
+  /// Android CAR-LIGHTS app writes with the characteristic's *default* write
+  /// type, and Android makes that "no response" whenever the characteristic
+  /// offers it (`BluetoothGattCharacteristic.initCharacteristic`); our
+  /// automatic choice prefers "with response" when both exist. Automatic is
+  /// kept as it was (the rock lights work on it); the vendor's choice is one
+  /// tap away per device.
+  Future<void> setSendMethod(int method) async {
+    _sendMethod = method.clamp(-1, 1);
+    if (_sendMethod < 0) {
+      await _prefs.remove(_key('send'));
+    } else {
+      await _prefs.setInt(_key('send'), _sendMethod);
+    }
+    final w = _write;
+    if (w != null) _useWrite(w);
+    emitState(currentState);
+    unawaited(_helloBurst());
+  }
+
+  /// Write type for [p] under [method] (-1 automatic, 0 no reply, 1 reply).
+  /// A forced type the characteristic does not offer falls back to the one
+  /// it does.
+  static bool sendsWithoutResponse(CharacteristicProperties p, int method) {
+    if (method == 0 && p.writeWithoutResponse) return true;
+    if (method == 1 && p.write) return false;
+    return !p.write; // automatic: unchanged since 1.0
   }
 
   /// Field report 2026-11-25: rock lights work, wheel lights (same CAR-LIGHTS
@@ -495,14 +556,17 @@ class CarLightsDriver extends DeviceDriver with DriverStateMixin {
     _writeTarget = 'Not connected';
   }
 
-  /// Write type as Android picks it for the vendor (`setValue` +
-  /// `writeCharacteristic` with the characteristic's default type): WRITE
-  /// with response whenever the characteristic supports it, no-response only
-  /// when that is all it offers.
+  /// Exposed for tests.
+  int get sendMethod => _sendMethod;
+
+  /// Write type: automatic = WRITE with response whenever the characteristic
+  /// supports it, no-response only when that is all it offers (unchanged; the
+  /// rock lights work on it). See [setSendMethod] for the per-device choice.
   Future<void> _send(Uint8List bytes) {
     final write = _write;
     if (write == null) throw StateError('carlights: not connected');
-    return _ble.write(write, bytes, withoutResponse: !write.properties.write);
+    return _ble.write(write, bytes,
+        withoutResponse: sendsWithoutResponse(write.properties, _sendMethod));
   }
 
   @override

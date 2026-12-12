@@ -65,6 +65,21 @@ another connection" (shown only when there is more than one candidate; pref
 `carlights.channel.<id>`). Not yet confirmed on the wheel-light box; the Connection tab's support
 rows show its GATT layout.
 
+Second report 2026-12-12: still no control with any connection. Re-checked against the APK:
+- **Write type differs.** The vendor calls `setValue` + `writeCharacteristic` with the
+  characteristic's default write type, and Android sets that default to **no response
+  whenever the characteristic has WRITE_NO_RESPONSE** (`initCharacteristic`). Our automatic
+  rule prefers "with response" when both exist. A box that ignores (or never answers) write
+  requests is silent to us. 1.5.3 (25) keeps Automatic unchanged (rock lights work on it)
+  and adds Connection → "Still not responding? Try another way of sending": Like the
+  CAR-LIGHTS app (no reply) / Wait for a reply (pref `carlights.send.<id>`), shown when the
+  chosen characteristic offers both.
+- **Notifications.** The vendor's `setCharacteristicNotification` is local only (no CCCD
+  write), so the box is never actually subscribed. We still subscribe, but now give up after
+  3 s so a box that does not answer cannot hold the connection up.
+- Everything else (scan filter, FFB2/FF14/FF15 exclusions, last-wins pick, hello burst,
+  frame bytes) matches the APK.
+
 ## Frame format
 
 `<body…> <sum>` with **no fixed head/tail**: `getSumCheck(int…)` emits each
