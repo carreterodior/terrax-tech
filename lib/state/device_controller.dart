@@ -10,6 +10,7 @@ import '../models/rgb.dart';
 import 'core_providers.dart';
 import 'light_group.dart';
 import 'saved_devices.dart';
+import 'stay_connected.dart';
 
 enum ConnectionStatus { disconnected, connecting, connected, error }
 
@@ -119,6 +120,21 @@ class DeviceController extends FamilyNotifier<DeviceControllerState, String>
   int _reconnectAttempts = 0;
   static const _maxReconnectAttempts = 3;
 
+  /// True after the owner tapped Disconnect; "stay connected" leaves the
+  /// device alone until they connect it again.
+  bool _disconnectedByUser = false;
+  bool get disconnectedByUser => _disconnectedByUser;
+
+  /// The owner asked to stay connected to this device (see
+  /// [StayConnectedNotifier]): reconnect for as long as it takes.
+  bool get _stayConnected => ref.read(stayConnectedProvider).contains(arg);
+
+  /// Wait before reconnect attempt [attempt] (1-based) when staying
+  /// connected: 2 s, 4 s, 6 s … capped at 15 s.
+  @visibleForTesting
+  static Duration stayConnectedDelay(int attempt) =>
+      Duration(seconds: (attempt * 2).clamp(2, 15));
+
   /// True once this connect intent has been counted, so auto-reconnects after
   /// a drop do not inflate the ownership signal (see [DeviceSecurity]).
   bool _connectionRecorded = false;
@@ -168,6 +184,7 @@ class DeviceController extends FamilyNotifier<DeviceControllerState, String>
       return;
     }
     _wantConnected = true;
+    _disconnectedByUser = false;
     _reconnectAttempts = 0;
     _connectionRecorded = false;
     await _doConnect();
@@ -228,7 +245,23 @@ class DeviceController extends FamilyNotifier<DeviceControllerState, String>
       state = state.copyWith(
           status: ConnectionStatus.error,
           error: friendlyDeviceError(e, whileConnecting: true));
+      _retryIfStayingConnected();
     }
+  }
+
+  /// "Stay connected": a failed attempt (light out of range, or another phone
+  /// holding it) is retried in the background until it works or the owner
+  /// switches the option off / taps Disconnect.
+  void _retryIfStayingConnected() {
+    if (!_wantConnected || !_stayConnected) return;
+    _reconnectAttempts++;
+    Future<void>.delayed(stayConnectedDelay(_reconnectAttempts), () {
+      if (_wantConnected &&
+          _stayConnected &&
+          state.status == ConnectionStatus.error) {
+        _doConnect();
+      }
+    });
   }
 
   /// Re-runs detection against a live advertisement and repoints the saved
@@ -295,6 +328,14 @@ class DeviceController extends FamilyNotifier<DeviceControllerState, String>
     if (state.status == ConnectionStatus.connecting) return;
     // Unexpected drop: release stale characteristics, then auto-reconnect.
     _driver?.disconnect();
+    if (_stayConnected) {
+      _reconnectAttempts++;
+      state = state.copyWith(status: ConnectionStatus.connecting);
+      Future<void>.delayed(stayConnectedDelay(_reconnectAttempts), () {
+        if (_wantConnected) _doConnect();
+      });
+      return;
+    }
     if (_reconnectAttempts >= _maxReconnectAttempts) {
       _wantConnected = false;
       state = state.copyWith(
@@ -320,6 +361,13 @@ class DeviceController extends FamilyNotifier<DeviceControllerState, String>
   /// for this device unless they set a PIN through the settings sheet.
   Future<void> declinePinOffer() =>
       ref.read(deviceSecurityProvider).declinePinPrompt(arg);
+
+  /// Disconnect chosen by the owner (the menu item), as opposed to the
+  /// internal disconnects of re-detect and remove.
+  Future<void> disconnectByUser() async {
+    _disconnectedByUser = true;
+    await disconnect();
+  }
 
   Future<void> disconnect() async {
     _wantConnected = false;

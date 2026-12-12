@@ -9,6 +9,7 @@ import 'demo/demo_mode.dart';
 import 'state/core_providers.dart';
 import 'billing/billing_config.dart';
 import 'state/pro_providers.dart';
+import 'state/stay_connected.dart';
 import 'ui/home_screen.dart';
 import 'ui/splash.dart';
 import 'ui/theme.dart';
@@ -60,7 +61,7 @@ class TerraxApp extends StatelessWidget {
       theme: theme,
       darkTheme: theme,
       themeMode: ThemeMode.dark,
-      home: const SplashGate(child: HomeScreen()),
+      home: const SplashGate(child: StayConnectedKeeper(child: HomeScreen())),
       builder: isDemoMode
           ? (context, child) => Banner(
                 message: 'DEMO',

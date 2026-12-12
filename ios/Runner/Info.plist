@@ -34,6 +34,10 @@
 	<string>Terrax uses Bluetooth to find and control your BLE accessories (lights and running boards).</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Terrax uses Bluetooth to find and control your BLE accessories (lights and running boards).</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

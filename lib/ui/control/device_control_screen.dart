@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../ble/device_driver.dart';
 import '../../models/lighting_zone.dart';
 import '../../models/rgb.dart';
+import '../../state/stay_connected.dart';
 import '../../state/device_controller.dart';
 import '../../state/pro_providers.dart';
 import '../../state/saved_devices.dart';
@@ -160,7 +161,19 @@ class _DeviceControlScreenState extends ConsumerState<DeviceControlScreen>
                   Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => ZoneAssignmentScreen(deviceId: deviceId)));
                 case 'disconnect':
-                  controller.disconnect();
+                  controller.disconnectByUser();
+                case 'stay':
+                  final on = !ref.read(stayConnectedProvider).contains(deviceId);
+                  ref.read(stayConnectedProvider.notifier).set(deviceId, on);
+                  if (on && !connected) controller.connect();
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    duration: const Duration(seconds: 6),
+                    content: Text(on
+                        ? 'Your phone will stay connected to this light and '
+                            'reconnect by itself, so other phones cannot take '
+                            'it over while you are nearby.'
+                        : 'Stay connected is off for this light.'),
+                  ));
                 case 'redetect':
                   controller.redetect();
               }
@@ -169,6 +182,11 @@ class _DeviceControlScreenState extends ConsumerState<DeviceControlScreen>
               const PopupMenuItem(value: 'zone', child: Text("Change where it's fitted")),
               const PopupMenuItem(
                   value: 'redetect', child: Text('Find the right settings for this light')),
+              CheckedPopupMenuItem(
+                value: 'stay',
+                checked: ref.read(stayConnectedProvider).contains(deviceId),
+                child: const Text('Stay connected (block other phones)'),
+              ),
               if (connected) const PopupMenuItem(value: 'disconnect', child: Text('Disconnect')),
             ],
           ),
